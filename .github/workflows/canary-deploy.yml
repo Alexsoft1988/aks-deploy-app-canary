@@ -95,13 +95,19 @@ jobs:
           kubectl apply -f k8s/service-canary.yml
           kubectl apply -f k8s/service-public.yml
 
-      - name: Apply and wait for stable workload
+      - name: Apply stable workload only
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy' }}
+        run: kubectl apply -f k8s/stable-deployment.yml
+
+      - name: Wait for stable workload to be healthy
+        id: stable
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy' }}
         run: |
-          kubectl apply -f k8s/stable-deployment.yml
           kubectl rollout status deployment/podinfo-stable -n "$NAMESPACE" --timeout=180s
+          kubectl wait --for=condition=Available deployment/podinfo-stable -n "$NAMESPACE" --timeout=60s
 
       - name: Activate and wait for canary workload
+        id: canary
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy' }}
         run: |
           kubectl apply -f k8s/canary-deployment.yml
@@ -121,8 +127,8 @@ jobs:
             bash scripts/validate-deployment.sh
           fi
 
-      - name: Roll back canary automatically if any deployment stage fails
-        if: ${{ failure() && (github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy') }}
+      - name: Roll back canary automatically if canary rollout or validation fails
+        if: ${{ failure() && steps.stable.outcome == 'success' && (steps.canary.outcome == 'failure' || steps.validation.outcome == 'failure') && (github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy') }}
         run: |
           kubectl scale deployment/podinfo-canary --replicas=0 -n "$NAMESPACE" || true
           kubectl wait --for=delete pod -l app=podinfo,track=canary -n "$NAMESPACE" --timeout=90s || true
