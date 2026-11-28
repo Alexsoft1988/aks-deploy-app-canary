@@ -123,7 +123,11 @@ jobs:
 
       - name: Roll back canary automatically if any deployment stage fails
         if: ${{ failure() && (github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy') }}
-        run: bash scripts/rollback-canary.sh
+        run: |
+          kubectl scale deployment/podinfo-canary --replicas=0 -n "$NAMESPACE" || true
+          kubectl wait --for=delete pod -l app=podinfo,track=canary -n "$NAMESPACE" --timeout=90s || true
+          kubectl rollout status deployment/podinfo-stable -n "$NAMESPACE" --timeout=120s
+          kubectl wait --for=condition=Available deployment/podinfo-stable -n "$NAMESPACE" --timeout=60s
 
       - name: Show final status
         if: always()
