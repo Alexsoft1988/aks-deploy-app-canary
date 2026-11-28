@@ -1,0 +1,121 @@
+name: Canary delivery to AKS
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "k8s/**"
+      - "scripts/**"
+      - ".github/workflows/canary-deploy.yml"
+  workflow_dispatch:
+    inputs:
+      canary_action:
+        description: "Action to perform on the canary track"
+        required: true
+        type: choice
+        options:
+          - deploy
+          - rollback
+
+permissions:
+  contents: read
+
+concurrency:
+  group: canary-delivery-aks
+  cancel-in-progress: false
+
+jobs:
+  deliver:
+    name: Validate and deliver canary
+    runs-on: ubuntu-latest
+    env:
+      NAMESPACE: canary-demo
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Validate manifest YAML
+        run: |
+          python -m pip install --disable-pip-version-check pyyaml
+          python - <<'PY'
+          from pathlib import Path
+          import yaml
+          files = sorted(Path("k8s").glob("*.yml"))
+          if not files:
+              raise SystemExit("No Kubernetes YAML manifests found")
+          for path in files:
+              list(yaml.safe_load_all(path.read_text()))
+              print(f"Valid YAML: {path}")
+          PY
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Login to Azure
+        uses: azure/login@v2
+        with:
+          creds: |
+            {
+              "clientId": "${{ fromJSON(secrets.AZURE_CREDENTIALS).appId }}",
+              "clientSecret": "${{ fromJSON(secrets.AZURE_CREDENTIALS).password }}",
+              "tenantId": "${{ fromJSON(secrets.AZURE_CREDENTIALS).tenant }}",
+              "subscriptionId": "${{ vars.AZURE_SUBSCRIPTION_ID }}"
+            }
+
+      - name: Get AKS context
+        uses: azure/aks-set-context@v4
+        with:
+          resource-group: ${{ vars.AZURE_RESOURCE_GROUP }}
+          cluster-name: ${{ vars.AKS_CLUSTER_NAME }}
+          admin: "true"
+
+      - name: Controlled rollback requested
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.canary_action == 'rollback' }}
+        run: bash scripts/rollback-canary.sh
+
+      - name: Apply namespace first
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy' }}
+        run: kubectl apply -f k8s/namespace.yml
+
+      - name: Apply stable and canary workloads
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy' }}
+        run: |
+          kubectl apply -f k8s/stable-deployment.yml
+          kubectl apply -f k8s/canary-deployment.yml
+          kubectl apply -f k8s/service-stable.yml
+          kubectl apply -f k8s/service-canary.yml
+          kubectl apply -f k8s/service-public.yml
+
+      - name: Wait for stable and canary rollouts
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy' }}
+        run: |
+          kubectl rollout status deployment/podinfo-stable -n "$NAMESPACE" --timeout=180s
+          kubectl rollout status deployment/podinfo-canary -n "$NAMESPACE" --timeout=180s
+
+      - name: Post-deployment validation
+        id: validation
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy' }}
+        run: |
+          PUBLIC_IP="$(kubectl get service podinfo -n "$NAMESPACE" -o jsonpath='{.status.loadBalancer.ingress[0].ip}')"
+          if [[ -n "$PUBLIC_IP" ]]; then
+            echo "Public endpoint: http://$PUBLIC_IP"
+            PUBLIC_URL="http://$PUBLIC_IP" bash scripts/validate-deployment.sh
+          else
+            echo "LoadBalancer IP is still pending; validating internal endpoints only."
+            bash scripts/validate-deployment.sh
+          fi
+
+      - name: Roll back canary automatically if validation fails
+        if: ${{ failure() && steps.validation.outcome == 'failure' }}
+        run: bash scripts/rollback-canary.sh
+
+      - name: Show final status
+        if: always()
+        run: |
+          kubectl get deployment,pods,services -n "$NAMESPACE" || true
