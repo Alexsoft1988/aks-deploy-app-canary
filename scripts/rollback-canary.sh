@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-NAMESPACE="${NAMESPACE:-canary-demo}"
+NAMESPACE="${NAMESPACE:-canary-demo-agc}"
 
 if ! kubectl get deployment rollouts-demo-stable -n "$NAMESPACE" >/dev/null 2>&1; then
   echo "Stable deployment does not exist in namespace $NAMESPACE; nothing to roll back."
