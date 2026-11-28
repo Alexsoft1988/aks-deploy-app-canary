@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: podinfo-canary
+  namespace: canary-demo
+spec:
+  type: ClusterIP
+  selector:
+    app: podinfo
+    track: canary
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
