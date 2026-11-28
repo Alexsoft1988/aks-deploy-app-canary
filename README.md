@@ -17,7 +17,7 @@ No se construyen imágenes ni se requiere un Container Registry propio. El labor
 ## Arquitectura
 
 - Namespace: `canary-demo`
-- Stable: `stefanprodan/podinfo:6.7.1`, 2 réplicas.
+- Stable: `stefanprodan/podinfo:6.7.1`, 1 réplica para ajustarse a la capacidad disponible del node pool.
 - Canary: `stefanprodan/podinfo:6.8.0`, inicia con 0 réplicas y el pipeline la activa a 1 cuando stable ya está disponible.
 - Services internos: `podinfo-stable` y `podinfo-canary` (ClusterIP).
 - Service público: `podinfo` (LoadBalancer), selecciona solamente `track: stable`.
@@ -45,7 +45,7 @@ README.md
 1. Un clúster AKS existente en ejecución.
 2. El repositorio conectado a GitHub Actions.
 3. Permiso del Service Principal para iniciar sesión en Azure, leer las credenciales administrativas del clúster y operar sobre los recursos Kubernetes. El workflow usa `admin: "true"`; las cuentas locales de AKS deben estar habilitadas. Si el entorno las tiene deshabilitadas, adapta la autenticación a Microsoft Entra ID y `kubelogin` según la política de seguridad, en lugar de habilitarlas sin revisión.
-4. Capacidad disponible en el node pool para programar las réplicas stable y canary. Los recursos declarados por pod son CPU request 50m y memoria request 64Mi.
+4. Capacidad disponible en el node pool para programar las réplicas stable y canary. Los recursos declarados por pod son CPU request 50m y memoria request 64Mi. Se ejecuta una réplica stable y una canary a la vez; la validación usa `kubectl port-forward` desde el runner para no crear pods auxiliares en el clúster.
 
 ## 1. Configurar GitHub Actions
 
