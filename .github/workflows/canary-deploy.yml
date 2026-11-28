@@ -111,8 +111,8 @@ jobs:
             bash scripts/validate-deployment.sh
           fi
 
-      - name: Roll back canary automatically if validation fails
-        if: ${{ failure() && steps.validation.outcome == 'failure' }}
+      - name: Roll back canary automatically if any deployment stage fails
+        if: ${{ failure() && (github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy') }}
         run: bash scripts/rollback-canary.sh
 
       - name: Show final status
