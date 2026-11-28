@@ -18,7 +18,7 @@ No se construyen imágenes ni se requiere un Container Registry propio. El labor
 
 - Namespace: `canary-demo`
 - Stable: `stefanprodan/podinfo:6.7.1`, 2 réplicas.
-- Canary: `stefanprodan/podinfo:6.8.0`, 1 réplica.
+- Canary: `stefanprodan/podinfo:6.8.0`, inicia con 0 réplicas y el pipeline la activa a 1 cuando stable ya está disponible.
 - Services internos: `podinfo-stable` y `podinfo-canary` (ClusterIP).
 - Service público: `podinfo` (LoadBalancer), selecciona solamente `track: stable`.
 - Pipeline: GitHub Actions, al hacer push a `main` cuando cambian `k8s/**`, `scripts/**` o el workflow. También admite ejecución manual para desplegar o hacer rollback.
@@ -146,7 +146,7 @@ El rollback solo escala a cero el Deployment canary; no modifica el Deployment s
 2. Obtén la IP del LoadBalancer y realiza varias peticiones.
 3. Revisa por separado los endpoints stable y canary desde dentro del clúster.
 4. Ejecuta el rollback y confirma que stable continúa disponible.
-5. Vuelve a desplegar canary.
+5. Vuelve a desplegar canary con la opción `deploy`.
 6. Como reto, cambia el tag canary por otro tag publicado y repite la validación.
 
 ## Limpieza
