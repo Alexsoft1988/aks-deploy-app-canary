@@ -1,10 +1,12 @@
+# Public entry point is provided by Traefik in namespace "traefik".
+# This file is intentionally kept as a ClusterIP service for backward-compatible lab structure.
 apiVersion: v1
 kind: Service
 metadata:
   name: rollouts-demo
   namespace: canary-demo
 spec:
-  type: LoadBalancer
+  type: ClusterIP
   selector:
     app: rollouts-demo
     track: stable
