@@ -1,0 +1,178 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: canary-demo
+  labels:
+    app.kubernetes.io/part-of: rollouts-demo-canary-lab
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rollouts-demo-stable
+  namespace: canary-demo
+  labels:
+    app: rollouts-demo
+    track: stable
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: rollouts-demo
+      track: stable
+  template:
+    metadata:
+      labels:
+        app: rollouts-demo
+        track: stable
+    spec:
+      terminationGracePeriodSeconds: 10
+      containers:
+        - name: rollouts-demo
+          image: argoproj/rollouts-demo:blue
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rollouts-demo-stable
+  namespace: canary-demo
+spec:
+  type: ClusterIP
+  selector:
+    app: rollouts-demo
+    track: stable
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rollouts-demo-canary
+  namespace: canary-demo
+  labels:
+    app: rollouts-demo
+    track: canary
+spec:
+  replicas: 0
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: rollouts-demo
+      track: canary
+  template:
+    metadata:
+      labels:
+        app: rollouts-demo
+        track: canary
+    spec:
+      terminationGracePeriodSeconds: 10
+      containers:
+        - name: rollouts-demo
+          image: argoproj/rollouts-demo:yellow
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rollouts-demo-canary
+  namespace: canary-demo
+spec:
+  type: ClusterIP
+  selector:
+    app: rollouts-demo
+    track: canary
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: traefik.io/v1alpha1
+kind: TraefikService
+metadata:
+  name: rollouts-demo-split
+  namespace: canary-demo
+spec:
+  weighted:
+    services:
+      - name: rollouts-demo-stable
+        kind: Service
+        port: 80
+        weight: 100
+      - name: rollouts-demo-canary
+        kind: Service
+        port: 80
+        weight: 0
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: rollouts-demo
+  namespace: canary-demo
+spec:
+  entryPoints:
+    - web
+  routes:
+    - match: PathPrefix(`/`)
+      kind: Rule
+      services:
+        - name: rollouts-demo-split
+          kind: TraefikService
