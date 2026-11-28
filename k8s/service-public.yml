@@ -1,12 +1,12 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: podinfo
+  name: rollouts-demo
   namespace: canary-demo
 spec:
   type: LoadBalancer
   selector:
-    app: podinfo
+    app: rollouts-demo
     track: stable
   ports:
     - name: http
