@@ -100,7 +100,7 @@ jobs:
           echo "Canary deployed: stable=95%, canary=5%. Next job waits for approval before validation."
 
   validate:
-    name: "2. Approval + validate canary"
+    name: "2. Approval required (canary-approval) + validate"
     needs: deploy
     if: ${{ needs.deploy.result == 'success' && needs.deploy.outputs.initial_install == 'false' }}
     runs-on: ubuntu-latest
