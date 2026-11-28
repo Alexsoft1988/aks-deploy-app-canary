@@ -20,7 +20,7 @@ No se construyen imágenes ni se requiere un Container Registry propio. El labor
 - Stable: `stefanprodan/podinfo:6.7.1`, 2 réplicas.
 - Canary: `stefanprodan/podinfo:6.8.0`, 1 réplica.
 - Services internos: `podinfo-stable` y `podinfo-canary` (ClusterIP).
-- Service público: `podinfo` (LoadBalancer).
+- Service público: `podinfo` (LoadBalancer), selecciona solamente `track: stable`.
 - Pipeline: GitHub Actions, al hacer push a `main` cuando cambian `k8s/**`, `scripts/**` o el workflow. También admite ejecución manual para desplegar o hacer rollback.
 
 Los tags de Podinfo deben existir en Docker Hub. Se pueden revisar en [Docker Hub — Podinfo tags](https://hub.docker.com/r/stefanprodan/podinfo/tags).
@@ -117,7 +117,7 @@ kubectl rollout status deployment/podinfo-canary -n canary-demo
 kubectl get service podinfo -n canary-demo --watch
 ```
 
-Cuando `EXTERNAL-IP` esté disponible, abre `http://<EXTERNAL-IP>`.
+Cuando `EXTERNAL-IP` esté disponible, abre `http://<EXTERNAL-IP>`. Ese endpoint público sirve la versión stable; la versión canary se comprueba mediante su Service interno.
 
 Si una validación post-despliegue falla, el pipeline ejecuta automáticamente el rollback del track canary y deja fallida la ejecución para que el error no pase inadvertido. Si falla el pull de la imagen o el rollout antes de llegar a la validación identificada, revisa los logs y realiza el rollback manual desde el workflow.
 
