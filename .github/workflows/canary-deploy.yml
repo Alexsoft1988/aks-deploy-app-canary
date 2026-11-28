@@ -128,12 +128,20 @@ jobs:
         run: |
           STABLE_WEIGHT=$((100 - CANARY_WEIGHT))
           echo "Configuring stable=$STABLE_WEIGHT and canary=$CANARY_WEIGHT"
+          if [[ "$CANARY_WEIGHT" -gt 0 ]]; then
+            kubectl scale deployment/rollouts-demo-canary --replicas=1 -n "$NAMESPACE"
+            kubectl rollout status deployment/rollouts-demo-canary -n "$NAMESPACE" --timeout=180s
+          else
+            kubectl scale deployment/rollouts-demo-canary --replicas=0 -n "$NAMESPACE"
+          fi
           kubectl patch traefikservice rollouts-demo-split -n "$NAMESPACE" --type=merge \
             -p "{\"spec\":{\"weighted\":{\"services\":[{\"name\":\"rollouts-demo-stable\",\"kind\":\"Service\",\"port\":80,\"weight\":$STABLE_WEIGHT},{\"name\":\"rollouts-demo-canary\",\"kind\":\"Service\",\"port\":80,\"weight\":$CANARY_WEIGHT}]}}}"
 
       - name: Promote canary to 100 percent
         if: ${{ env.ACTION_NAME == 'promote' }}
         run: |
+          kubectl scale deployment/rollouts-demo-canary --replicas=1 -n "$NAMESPACE"
+          kubectl rollout status deployment/rollouts-demo-canary -n "$NAMESPACE" --timeout=180s
           kubectl patch traefikservice rollouts-demo-split -n "$NAMESPACE" --type=merge \
             -p '{"spec":{"weighted":{"services":[{"name":"rollouts-demo-stable","kind":"Service","port":80,"weight":0},{"name":"rollouts-demo-canary","kind":"Service","port":80,"weight":100}]}}}'
 
