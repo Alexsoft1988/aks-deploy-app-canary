@@ -15,10 +15,12 @@ kubectl rollout status deployment/podinfo-canary -n "$NAMESPACE" --timeout=120s
 kubectl wait --for=condition=Available deployment/podinfo-canary -n "$NAMESPACE" --timeout=60s
 
 echo "Checking stable endpoint from inside the cluster..."
-kubectl run canary-check-stable -n "$NAMESPACE" --image=curlimages/curl:8.10.1 --restart=Never --rm -i --quiet --   --fail --silent --show-error --max-time 10 "$STABLE_URL"
+kubectl run canary-check-stable -n "$NAMESPACE" --image=curlimages/curl:8.10.1 --restart=Never --rm -i --quiet -- \
+  --fail --silent --show-error --max-time 10 "$STABLE_URL"
 
 echo "Checking canary endpoint from inside the cluster..."
-kubectl run canary-check-canary -n "$NAMESPACE" --image=curlimages/curl:8.10.1 --restart=Never --rm -i --quiet --   --fail --silent --show-error --max-time 10 "$CANARY_URL"
+kubectl run canary-check-canary -n "$NAMESPACE" --image=curlimages/curl:8.10.1 --restart=Never --rm -i --quiet -- \
+  --fail --silent --show-error --max-time 10 "$CANARY_URL"
 
 if [[ -n "$PUBLIC_URL" ]]; then
   echo "Checking public endpoint: $PUBLIC_URL"
