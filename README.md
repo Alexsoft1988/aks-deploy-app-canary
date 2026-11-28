@@ -105,7 +105,7 @@ El script `scripts/validate-deployment.sh` comprueba:
 
 - Que los Deployments stable y canary terminen el rollout.
 - Que ambos Deployments estén disponibles.
-- Que los endpoints internos `/readyz` de ambos Services respondan correctamente desde un pod temporal de curl.
+- Que los endpoints internos `/readyz` de ambos Services respondan correctamente mediante `kubectl port-forward` desde el runner, sin crear pods auxiliares.
 - Que el endpoint público responda, si el LoadBalancer ya tiene IP asignada.
 
 Puedes revisar los recursos:
