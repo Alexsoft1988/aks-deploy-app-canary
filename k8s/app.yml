@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: canary-demo
+  name: canary-demo-agc
   labels:
     app.kubernetes.io/part-of: rollouts-demo-canary-lab
 ---
@@ -9,7 +9,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: rollouts-demo-stable
-  namespace: canary-demo
+  namespace: canary-demo-agc
   labels:
     app: rollouts-demo
     track: stable
@@ -64,7 +64,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: rollouts-demo-stable
-  namespace: canary-demo
+  namespace: canary-demo-agc
 spec:
   type: ClusterIP
   selector:
@@ -79,7 +79,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: rollouts-demo-canary
-  namespace: canary-demo
+  namespace: canary-demo-agc
   labels:
     app: rollouts-demo
     track: canary
@@ -134,7 +134,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: rollouts-demo-canary
-  namespace: canary-demo
+  namespace: canary-demo-agc
 spec:
   type: ClusterIP
   selector:
@@ -149,7 +149,7 @@ apiVersion: traefik.io/v1alpha1
 kind: TraefikService
 metadata:
   name: rollouts-demo-split
-  namespace: canary-demo
+  namespace: canary-demo-agc
 spec:
   weighted:
     services:
@@ -166,7 +166,7 @@ apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
   name: rollouts-demo
-  namespace: canary-demo
+  namespace: canary-demo-agc
 spec:
   entryPoints:
     - web
