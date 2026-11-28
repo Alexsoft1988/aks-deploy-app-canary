@@ -79,6 +79,10 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.canary_action == 'rollback' }}
         run: bash scripts/rollback-canary.sh
 
+      - name: Verify cluster authentication and namespace for manual rollback
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.canary_action == 'rollback' }}
+        run: kubectl get deployments,pods,services -n "$NAMESPACE"
+
       - name: Apply namespace first
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy' }}
         run: kubectl apply -f k8s/namespace.yml
