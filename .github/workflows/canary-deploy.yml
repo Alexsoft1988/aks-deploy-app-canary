@@ -95,15 +95,14 @@ jobs:
           cluster-name: ${{ vars.AKS_CLUSTER_NAME }}
           admin: "true"
 
-      - name: Install Traefik CRDs
-        run: |
-          kubectl apply --server-side -f https://raw.githubusercontent.com/traefik/traefik-helm-chart/master/traefik/crds/traefik.io_ingressroutes.yaml
-          kubectl apply --server-side -f https://raw.githubusercontent.com/traefik/traefik-helm-chart/master/traefik/crds/traefik.io_traefikservices.yaml
-
-      - name: Install or upgrade Traefik
+      - name: Add Traefik chart repository
         run: |
           helm repo add traefik https://traefik.github.io/charts
           helm repo update
+
+      - name: Install or upgrade Traefik
+        run: |
+          helm show crds traefik/traefik | kubectl apply --server-side --force-conflicts -f -
           helm upgrade --install traefik traefik/traefik \
             --namespace "$TRAEFIK_NAMESPACE" \
             --create-namespace \
