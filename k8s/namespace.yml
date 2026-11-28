@@ -3,4 +3,4 @@ kind: Namespace
 metadata:
   name: canary-demo
   labels:
-    app.kubernetes.io/part-of: podinfo-canary-lab
+    app.kubernetes.io/part-of: rollouts-demo-canary-lab
