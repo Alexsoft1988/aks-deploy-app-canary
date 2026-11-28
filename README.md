@@ -71,17 +71,17 @@ El workflow usa un Service Principal con secreto y no OIDC, para mantener el eje
 El workflow está dividido en jobs separados y conectados mediante `needs`:
 
 1. **Deploy canary al 5 %** (`deploy-canary`): instala/actualiza Traefik, despliega stable y canary y configura 95 % / 5 %.
-2. **Validate canary** (`validate`): solo empieza si el job anterior termina correctamente. Valida ambos Services y el endpoint público de Traefik.
-3. **Approval and promote** (`promote`): solo empieza si las validaciones pasan. Usa el environment protegido `canary-approval`; una persona revisora debe aprobar el job antes de que el tráfico pase a 100 % canary.
-4. **Rollback** (`rollback`): se ejecuta si falla el despliegue, la validación o la aprobación/promoción, e intenta devolver el 100 % del tráfico a stable. También puedes lanzarlo manualmente.
+2. **Approval + Validate canary** (`validate`): espera la aprobación manual del environment protegido `canary-approval` y, después, valida ambos Services y el endpoint público de Traefik.
+3. **Promote** (`promote`): solo empieza si la validación aprobada termina correctamente; entonces envía el 100 % del tráfico a canary.
+4. **Rollback** (`rollback`): se ejecuta si falla el despliegue, la validación o la promoción, e intenta devolver el 100 % del tráfico a stable. También puedes lanzarlo manualmente.
 
 ### Cómo ejecutarlo
 
 1. Abre **Actions → Canary delivery to AKS → Run workflow**.
 2. Selecciona `deploy-canary` para iniciar el flujo secuencial completo.
-3. Tras desplegar el 5 %, revisa los resultados de validación.
-4. En el job `promote`, aprueba o rechaza la ejecución desde GitHub. La aprobación requiere que `canary-approval` tenga revisores configurados en Settings → Environments.
-5. Si el despliegue/validación falla o la promoción es rechazada, el job de rollback intentará restaurar stable al 100 %.
+3. Tras desplegar el 5 %, el job `validate` quedará esperando la aprobación manual.
+4. Aprueba el job `validate` desde GitHub; recién entonces se ejecutarán las validaciones.
+5. Si las validaciones pasan, `promote` enviará el 100 % del tráfico a canary. Si falla el despliegue, la validación o la promoción, el job de rollback intentará restaurar stable al 100 %.
 
 Para ejecutar solo un rollback manual, lanza el workflow con la acción `rollback`.
 
@@ -104,6 +104,23 @@ kubectl get deployments,pods,services -n canary-demo
 kubectl get traefikservice,ingressroute -n canary-demo
 kubectl get service traefik -n traefik
 ```
+
+Para ver explícitamente los pesos configurados en Traefik (por ejemplo, stable = 95 y canary = 5):
+
+```bash
+kubectl get traefikservice rollouts-demo-split \
+  -n canary-demo \
+  -o jsonpath='{range .spec.weighted.services[*]}{.name}{" = "}{.weight}{"%"}{"\\n"}{end}'
+```
+
+El resultado esperado al inicio es:
+
+```text
+rollouts-demo-stable = 95%
+rollouts-demo-canary = 5%
+```
+
+Esto muestra los pesos configurados, no el porcentaje exacto observado en una muestra de solicitudes.
 
 Para consultar o modificar el reparto manualmente, usa preferentemente GitHub Actions. Así queda el cambio registrado en la ejecución del workflow.
 
