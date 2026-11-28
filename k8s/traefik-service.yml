@@ -1,0 +1,16 @@
+apiVersion: traefik.io/v1alpha1
+kind: TraefikService
+metadata:
+  name: rollouts-demo-split
+  namespace: canary-demo
+spec:
+  weighted:
+    services:
+      - name: rollouts-demo-stable
+        kind: Service
+        port: 80
+        weight: 95
+      - name: rollouts-demo-canary
+        kind: Service
+        port: 80
+        weight: 5
