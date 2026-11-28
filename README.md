@@ -1,8 +1,8 @@
-# AKS Canary Delivery Lab — Podinfo
+# AKS Canary Delivery Lab — Argo Rollouts Demo App
 
 Laboratorio de la sesión 07 para practicar entrega progresiva con estrategia **canary**, validaciones post-despliegue y rollback controlado en un clúster AKS existente.
 
-No se construyen imágenes ni se requiere un Container Registry propio. El laboratorio reutiliza imágenes públicas de Podinfo.
+No se construyen imágenes ni se requiere un Container Registry propio. El laboratorio reutiliza imágenes públicas de Argo Rollouts Demo App.
 
 ## Qué vas a practicar
 
@@ -17,13 +17,13 @@ No se construyen imágenes ni se requiere un Container Registry propio. El labor
 ## Arquitectura
 
 - Namespace: `canary-demo`
-- Stable: `stefanprodan/podinfo:6.7.1`, 1 réplica para ajustarse a la capacidad disponible del node pool.
-- Canary: `stefanprodan/podinfo:6.8.0`, inicia con 0 réplicas y el pipeline la activa a 1 cuando stable ya está disponible.
-- Services internos: `podinfo-stable` y `podinfo-canary` (ClusterIP).
-- Service público: `podinfo` (LoadBalancer), selecciona solamente `track: stable`.
+- Stable: `argoproj/rollouts-demo:blue`, 1 réplica para ajustarse a la capacidad disponible del node pool.
+- Canary: `argoproj/rollouts-demo:yellow`, inicia con 0 réplicas y el pipeline la activa a 1 cuando stable ya está disponible.
+- Services internos: `rollouts-demo-stable` y `rollouts-demo-canary` (ClusterIP).
+- Service público: `rollouts-demo` (LoadBalancer), selecciona solamente `track: stable`.
 - Pipeline: GitHub Actions, al hacer push a `main` cuando cambian `k8s/**`, `scripts/**` o el workflow. También admite ejecución manual para desplegar o hacer rollback.
 
-Los tags de Podinfo deben existir en Docker Hub. Se pueden revisar en [Docker Hub — Podinfo tags](https://hub.docker.com/r/stefanprodan/podinfo/tags).
+Las variantes públicas disponibles incluyen colores (`blue`, `yellow`, etc.) y variantes de prueba con errores (`bad-*`) o latencia alta (`slow-*`). Para simular una versión defectuosa, cambia la imagen canary a `argoproj/rollouts-demo:bad-yellow` y vuelve a ejecutar el workflow. Se pueden revisar en [Docker Hub — Argo Rollouts Demo tags](https://hub.docker.com/r/argoproj/rollouts-demo/tags).
 
 ## Estructura del repositorio
 
@@ -45,7 +45,7 @@ README.md
 1. Un clúster AKS existente en ejecución.
 2. El repositorio conectado a GitHub Actions.
 3. Permiso del Service Principal para iniciar sesión en Azure, leer las credenciales administrativas del clúster y operar sobre los recursos Kubernetes. El workflow usa `admin: "true"`; las cuentas locales de AKS deben estar habilitadas. Si el entorno las tiene deshabilitadas, adapta la autenticación a Microsoft Entra ID y `kubelogin` según la política de seguridad, en lugar de habilitarlas sin revisión.
-4. Capacidad disponible en el node pool para programar las réplicas stable y canary. Los recursos declarados por pod son CPU request 50m y memoria request 64Mi. Se ejecuta una réplica stable y una canary a la vez; la validación usa `kubectl port-forward` desde el runner para no crear pods auxiliares en el clúster.
+4. Capacidad disponible en el node pool para programar las réplicas stable y canary. La aplicación escucha en el puerto 8080. Los recursos declarados por pod son CPU request 50m y memoria request 64Mi. Se ejecuta una réplica stable y una canary a la vez; la validación usa `kubectl port-forward` desde el runner para no crear pods auxiliares en el clúster.
 
 ## 1. Configurar GitHub Actions
 
@@ -105,16 +105,16 @@ El script `scripts/validate-deployment.sh` comprueba:
 
 - Que los Deployments stable y canary terminen el rollout.
 - Que ambos Deployments estén disponibles.
-- Que los endpoints internos `/readyz` de ambos Services respondan correctamente mediante `kubectl port-forward` desde el runner, sin crear pods auxiliares.
+- Que los endpoints internos `/` de ambos Services respondan correctamente mediante `kubectl port-forward` desde el runner, sin crear pods auxiliares.
 - Que el endpoint público responda, si el LoadBalancer ya tiene IP asignada.
 
 Puedes revisar los recursos:
 
 ```bash
 kubectl get deployments,pods,services -n canary-demo
-kubectl rollout status deployment/podinfo-stable -n canary-demo
-kubectl rollout status deployment/podinfo-canary -n canary-demo
-kubectl get service podinfo -n canary-demo --watch
+kubectl rollout status deployment/rollouts-demo-stable -n canary-demo
+kubectl rollout status deployment/rollouts-demo-canary -n canary-demo
+kubectl get service rollouts-demo -n canary-demo --watch
 ```
 
 Cuando `EXTERNAL-IP` esté disponible, abre `http://<EXTERNAL-IP>`. Ese endpoint público sirve la versión stable; la versión canary se comprueba mediante su Service interno.
@@ -128,14 +128,14 @@ Para practicarlo manualmente:
 1. Abre **Actions → Canary delivery to AKS → Run workflow**.
 2. Selecciona `rollback`.
 3. Ejecuta el workflow.
-4. Comprueba que `podinfo-canary` queda con 0 réplicas y `podinfo-stable` sigue disponible.
+4. Comprueba que `rollouts-demo-canary` queda con 0 réplicas y `rollouts-demo-stable` sigue disponible.
 
 Comandos para revisar el resultado:
 
 ```bash
 kubectl get deployments,pods,services -n canary-demo
-kubectl get deployment podinfo-stable -n canary-demo
-kubectl get deployment podinfo-canary -n canary-demo
+kubectl get deployment rollouts-demo-stable -n canary-demo
+kubectl get deployment rollouts-demo-canary -n canary-demo
 ```
 
 El rollback solo escala a cero el Deployment canary; no modifica el Deployment stable ni elimina el namespace. Para volver a desplegar canary, ejecuta el workflow con la opción `deploy`.
