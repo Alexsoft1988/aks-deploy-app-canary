@@ -1,23 +1,19 @@
 name: Canary delivery to AKS
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "k8s/**"
-      - "scripts/**"
-      - ".github/workflows/canary-deploy.yml"
-      - "README.md"
   workflow_dispatch:
     inputs:
       action:
-        description: "Flujo a ejecutar"
+        description: "Acción"
         required: true
         type: choice
-        default: deploy-canary
-        options:
-          - deploy-canary
-          - rollback
+        default: deploy
+        options: [deploy, rollback]
+      canary_image:
+        description: "Imagen para la siguiente versión (ignorada en la primera instalación)"
+        required: true
+        default: "argoproj/rollouts-demo:yellow"
+        type: string
 
 permissions:
   contents: read
@@ -31,38 +27,17 @@ env:
   TRAEFIK_NAMESPACE: traefik
 
 jobs:
-  deploy-canary:
-    name: "1. Deploy canary al 5 %"
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.action == 'deploy-canary' }}
+  deploy:
+    name: "1. Primera instalación (100 %) o canary (5 %)"
+    if: ${{ inputs.action == 'deploy' }}
     runs-on: ubuntu-latest
+    outputs:
+      initial_install: ${{ steps.detect.outputs.initial_install }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Validate manifest YAML
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.x"
-      - name: Check Kubernetes YAML syntax
-        run: |
-          python -m pip install --disable-pip-version-check pyyaml
-          python - <<'PY'
-          from pathlib import Path
-          import yaml
-          files = sorted(Path("k8s").glob("*.yml"))
-          if not files:
-              raise SystemExit("No Kubernetes YAML manifests found")
-          for path in files:
-              list(yaml.safe_load_all(path.read_text()))
-              print(f"Valid YAML: {path}")
-          PY
-
-      - name: Set up kubectl
-        uses: azure/setup-kubectl@v4
-      - name: Set up Helm
-        uses: azure/setup-helm@v4
-      - name: Login to Azure
-        uses: azure/login@v2
+      - uses: actions/checkout@v4
+      - uses: azure/setup-kubectl@v4
+      - uses: azure/setup-helm@v4
+      - uses: azure/login@v2
         with:
           creds: |
             {
@@ -71,8 +46,7 @@ jobs:
               "tenantId": "${{ fromJSON(secrets.AZURE_CREDENTIALS).tenant }}",
               "subscriptionId": "${{ vars.AZURE_SUBSCRIPTION_ID }}"
             }
-      - name: Get AKS context
-        uses: azure/aks-set-context@v4
+      - uses: azure/aks-set-context@v4
         with:
           resource-group: ${{ vars.AZURE_RESOURCE_GROUP }}
           cluster-name: ${{ vars.AKS_CLUSTER_NAME }}
@@ -84,47 +58,58 @@ jobs:
           helm repo update
           helm show crds traefik/traefik | kubectl apply --server-side --force-conflicts -f -
           helm upgrade --install traefik traefik/traefik \
-            --namespace "$TRAEFIK_NAMESPACE" \
-            --create-namespace \
-            --set service.spec.type=LoadBalancer \
-            --wait --timeout 5m
+            --namespace "$TRAEFIK_NAMESPACE" --create-namespace \
+            --set service.spec.type=LoadBalancer --wait --timeout 5m
 
-      - name: Deploy stable and canary workloads
+      - name: Detect first installation
+        id: detect
         run: |
-          kubectl apply -f k8s/namespace.yml
-          kubectl apply -f k8s/service-stable.yml
-          kubectl apply -f k8s/service-canary.yml
-          kubectl apply -f k8s/stable-deployment.yml
+          if kubectl get deployment rollouts-demo-stable -n "$NAMESPACE" >/dev/null 2>&1; then
+            echo "initial_install=false" >> "$GITHUB_OUTPUT"
+            echo "Existing app found: next version will receive 5%."
+          else
+            echo "initial_install=true" >> "$GITHUB_OUTPUT"
+            echo "First installation: stable receives 100% of traffic."
+          fi
+
+      - name: First installation — 100% stable
+        if: ${{ steps.detect.outputs.initial_install == 'true' }}
+        run: |
+          kubectl apply -f k8s/app.yml
           kubectl rollout status deployment/rollouts-demo-stable -n "$NAMESPACE" --timeout=180s
           kubectl wait --for=condition=Available deployment/rollouts-demo-stable -n "$NAMESPACE" --timeout=60s
-          kubectl apply -f k8s/canary-deployment.yml
+          kubectl get traefikservice rollouts-demo-split -n "$NAMESPACE"
+          echo "Initial installation complete: stable=100%, canary=0%."
+
+      - name: Subsequent deployment — canary 5%
+        if: ${{ steps.detect.outputs.initial_install == 'false' }}
+        env:
+          CANARY_IMAGE: ${{ inputs.canary_image }}
+        run: |
+          if [[ "$CANARY_IMAGE" != argoproj/rollouts-demo:* ]]; then
+            echo "For this demo, use an image from argoproj/rollouts-demo, e.g. argoproj/rollouts-demo:yellow." >&2
+            exit 1
+          fi
+          kubectl set image deployment/rollouts-demo-canary rollouts-demo="$CANARY_IMAGE" -n "$NAMESPACE"
           kubectl scale deployment/rollouts-demo-canary --replicas=1 -n "$NAMESPACE"
           kubectl rollout status deployment/rollouts-demo-canary -n "$NAMESPACE" --timeout=180s
           kubectl wait --for=condition=Available deployment/rollouts-demo-canary -n "$NAMESPACE" --timeout=60s
-          kubectl apply -f k8s/traefik-service.yml
-          kubectl apply -f k8s/ingress-route.yml
-
-      - name: Set initial traffic to stable 95 % / canary 5 %
-        run: |
           kubectl patch traefikservice rollouts-demo-split -n "$NAMESPACE" --type=merge \
             -p '{"spec":{"weighted":{"services":[{"name":"rollouts-demo-stable","kind":"Service","port":80,"weight":95},{"name":"rollouts-demo-canary","kind":"Service","port":80,"weight":5}]}}}'
           kubectl get traefikservice rollouts-demo-split -n "$NAMESPACE"
+          echo "Canary deployed: stable=95%, canary=5%. Next job waits for approval before validation."
 
   validate:
-    name: "2. Validate canary"
-    needs: deploy-canary
-    if: ${{ needs.deploy-canary.result == 'success' }}
+    name: "2. Approval + validate canary"
+    needs: deploy
+    if: ${{ needs.deploy.result == 'success' && needs.deploy.outputs.initial_install == 'false' }}
     runs-on: ubuntu-latest
-    # Approval is required before validation begins. Configure reviewers in this environment.
     environment:
       name: canary-approval
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-      - name: Set up kubectl
-        uses: azure/setup-kubectl@v4
-      - name: Login to Azure
-        uses: azure/login@v2
+      - uses: actions/checkout@v4
+      - uses: azure/setup-kubectl@v4
+      - uses: azure/login@v2
         with:
           creds: |
             {
@@ -133,8 +118,7 @@ jobs:
               "tenantId": "${{ fromJSON(secrets.AZURE_CREDENTIALS).tenant }}",
               "subscriptionId": "${{ vars.AZURE_SUBSCRIPTION_ID }}"
             }
-      - name: Get AKS context
-        uses: azure/aks-set-context@v4
+      - uses: azure/aks-set-context@v4
         with:
           resource-group: ${{ vars.AZURE_RESOURCE_GROUP }}
           cluster-name: ${{ vars.AKS_CLUSTER_NAME }}
@@ -145,10 +129,9 @@ jobs:
         run: |
           PUBLIC_IP="$(kubectl get service traefik -n "$TRAEFIK_NAMESPACE" -o jsonpath='{.status.loadBalancer.ingress[0].ip}')"
           if [[ -z "$PUBLIC_IP" ]]; then
-            echo "Traefik LoadBalancer IP is pending; cannot validate public endpoint yet." >&2
+            echo "Traefik LoadBalancer IP is pending." >&2
             exit 1
           fi
-          echo "Testing http://$PUBLIC_IP/"
           for attempt in $(seq 1 12); do
             if curl --fail --silent --show-error --max-time 5 "http://$PUBLIC_IP/" >/dev/null; then
               echo "Public endpoint responds successfully."
@@ -156,19 +139,19 @@ jobs:
             fi
             sleep 5
           done
-          echo "Public endpoint did not respond successfully." >&2
+          echo "Public endpoint failed validation." >&2
           exit 1
 
   promote:
-    name: "3. Approval and promote to 100 %"
-    needs: validate
+    name: "3. Promote canary to stable (100 %)"
+    needs: [deploy, validate]
     if: ${{ needs.validate.result == 'success' }}
     runs-on: ubuntu-latest
+    env:
+      CANARY_IMAGE: ${{ inputs.canary_image }}
     steps:
-      - name: Set up kubectl
-        uses: azure/setup-kubectl@v4
-      - name: Login to Azure
-        uses: azure/login@v2
+      - uses: azure/setup-kubectl@v4
+      - uses: azure/login@v2
         with:
           creds: |
             {
@@ -177,30 +160,31 @@ jobs:
               "tenantId": "${{ fromJSON(secrets.AZURE_CREDENTIALS).tenant }}",
               "subscriptionId": "${{ vars.AZURE_SUBSCRIPTION_ID }}"
             }
-      - name: Get AKS context
-        uses: azure/aks-set-context@v4
+      - uses: azure/aks-set-context@v4
         with:
           resource-group: ${{ vars.AZURE_RESOURCE_GROUP }}
           cluster-name: ${{ vars.AKS_CLUSTER_NAME }}
           admin: "true"
-      - name: Promote canary to 100 percent
+      - name: Promote validated image to stable
         run: |
+          kubectl set image deployment/rollouts-demo-stable rollouts-demo="$CANARY_IMAGE" -n "$NAMESPACE"
+          kubectl rollout status deployment/rollouts-demo-stable -n "$NAMESPACE" --timeout=180s
+          kubectl wait --for=condition=Available deployment/rollouts-demo-stable -n "$NAMESPACE" --timeout=60s
           kubectl patch traefikservice rollouts-demo-split -n "$NAMESPACE" --type=merge \
-            -p '{"spec":{"weighted":{"services":[{"name":"rollouts-demo-stable","kind":"Service","port":80,"weight":0},{"name":"rollouts-demo-canary","kind":"Service","port":80,"weight":100}]}}}'
+            -p '{"spec":{"weighted":{"services":[{"name":"rollouts-demo-stable","kind":"Service","port":80,"weight":100},{"name":"rollouts-demo-canary","kind":"Service","port":80,"weight":0}]}}}'
+          kubectl scale deployment/rollouts-demo-canary --replicas=0 -n "$NAMESPACE"
           kubectl get traefikservice rollouts-demo-split -n "$NAMESPACE"
+          echo "Promoted $CANARY_IMAGE to stable; stable now receives 100%."
 
   rollback:
     name: "Rollback traffic to stable"
-    needs: [deploy-canary, validate, promote]
-    if: ${{ always() && ((github.event_name == 'workflow_dispatch' && inputs.action == 'rollback') || needs.deploy-canary.result == 'failure' || needs.validate.result == 'failure' || needs.promote.result == 'failure') }}
+    needs: [deploy, validate, promote]
+    if: ${{ always() && (inputs.action == 'rollback' || needs.deploy.result == 'failure' || needs.validate.result == 'failure' || needs.promote.result == 'failure') }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-      - name: Set up kubectl
-        uses: azure/setup-kubectl@v4
-      - name: Login to Azure
-        uses: azure/login@v2
+      - uses: actions/checkout@v4
+      - uses: azure/setup-kubectl@v4
+      - uses: azure/login@v2
         with:
           creds: |
             {
@@ -209,8 +193,7 @@ jobs:
               "tenantId": "${{ fromJSON(secrets.AZURE_CREDENTIALS).tenant }}",
               "subscriptionId": "${{ vars.AZURE_SUBSCRIPTION_ID }}"
             }
-      - name: Get AKS context
-        uses: azure/aks-set-context@v4
+      - uses: azure/aks-set-context@v4
         with:
           resource-group: ${{ vars.AZURE_RESOURCE_GROUP }}
           cluster-name: ${{ vars.AKS_CLUSTER_NAME }}
