@@ -1,10 +1,10 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: podinfo-canary
+  name: rollouts-demo-canary
   namespace: canary-demo
   labels:
-    app: podinfo
+    app: rollouts-demo
     track: canary
 spec:
   replicas: 0
@@ -16,32 +16,32 @@ spec:
       maxUnavailable: 0
   selector:
     matchLabels:
-      app: podinfo
+      app: rollouts-demo
       track: canary
   template:
     metadata:
       labels:
-        app: podinfo
+        app: rollouts-demo
         track: canary
     spec:
       terminationGracePeriodSeconds: 10
       containers:
-        - name: podinfo
-          image: stefanprodan/podinfo:6.8.0
+        - name: rollouts-demo
+          image: stefanprodan/rollouts-demo:6.8.0
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
-              containerPort: 9898
+              containerPort: 8080
               protocol: TCP
           readinessProbe:
             httpGet:
-              path: /readyz
+              path: /
               port: http
             initialDelaySeconds: 3
             periodSeconds: 5
           livenessProbe:
             httpGet:
-              path: /healthz
+              path: /
               port: http
             initialDelaySeconds: 10
             periodSeconds: 10
