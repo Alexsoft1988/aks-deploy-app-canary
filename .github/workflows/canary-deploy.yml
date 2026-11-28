@@ -83,19 +83,24 @@ jobs:
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy' }}
         run: kubectl apply -f k8s/namespace.yml
 
-      - name: Apply stable and canary workloads
+      - name: Apply stable and canary services
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy' }}
         run: |
-          kubectl apply -f k8s/stable-deployment.yml
-          kubectl apply -f k8s/canary-deployment.yml
           kubectl apply -f k8s/service-stable.yml
           kubectl apply -f k8s/service-canary.yml
           kubectl apply -f k8s/service-public.yml
 
-      - name: Wait for stable and canary rollouts
+      - name: Apply and wait for stable workload
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy' }}
         run: |
+          kubectl apply -f k8s/stable-deployment.yml
           kubectl rollout status deployment/podinfo-stable -n "$NAMESPACE" --timeout=180s
+
+      - name: Activate and wait for canary workload
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy' }}
+        run: |
+          kubectl apply -f k8s/canary-deployment.yml
+          kubectl scale deployment/podinfo-canary --replicas=1 -n "$NAMESPACE"
           kubectl rollout status deployment/podinfo-canary -n "$NAMESPACE" --timeout=180s
 
       - name: Post-deployment validation
