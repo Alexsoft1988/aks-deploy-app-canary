@@ -27,7 +27,7 @@ spec:
       terminationGracePeriodSeconds: 10
       containers:
         - name: rollouts-demo
-          image: stefanprodan/rollouts-demo:6.8.0
+          image: argoproj/rollouts-demo:yellow
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
