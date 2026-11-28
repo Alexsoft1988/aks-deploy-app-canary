@@ -66,26 +66,34 @@ En **Settings → Secrets and variables → Actions → Variables**, configura:
 
 El workflow usa un Service Principal con secreto y no OIDC, para mantener el ejercicio sencillo.
 
+## Manifiestos simplificados
+
+Todos los recursos de Kubernetes de la aplicación están consolidados en un único archivo: `k8s/app.yml`. Incluye el namespace, ambos Deployments, ambos Services, `TraefikService` e `IngressRoute`. El Deployment canary empieza con cero réplicas y Traefik enruta inicialmente 100 % a stable.
+
+Mantenemos dos Deployments porque stable y canary deben coexistir para poder probar dos versiones al mismo tiempo; no hace falta mantener un YAML por recurso.
+
 ## Pipeline secuencial
 
-El workflow está dividido en jobs separados y conectados mediante `needs`:
+El workflow se ejecuta manualmente desde **Actions → Canary delivery to AKS → Run workflow**. Detecta si ya existe el Deployment stable:
 
-1. **Deploy canary al 5 %** (`deploy-canary`): instala/actualiza Traefik, despliega stable y canary y configura 95 % / 5 %.
-2. **Approval + Validate canary** (`validate`): espera la aprobación manual del environment protegido `canary-approval` y, después, valida ambos Services y el endpoint público de Traefik.
-3. **Promote** (`promote`): solo empieza si la validación aprobada termina correctamente; entonces envía el 100 % del tráfico a canary.
-4. **Rollback** (`rollback`): se ejecuta si falla el despliegue, la validación o la promoción, e intenta devolver el 100 % del tráfico a stable. También puedes lanzarlo manualmente.
+1. **Primera ejecución:** instala Traefik, aplica `k8s/app.yml` y deja el tráfico en 100 % stable / 0 % canary. No solicita aprobación porque todavía no hay una nueva versión canary que promover.
+2. **Ejecuciones posteriores:** actualiza la imagen del Deployment canary y dirige 5 % del tráfico a canary y 95 % a stable.
+3. **Approval + Validate canary** (`validate`): espera aprobación manual del environment `canary-approval`; después valida los Services y el endpoint público de Traefik.
+4. **Promote** (`promote`): solo si la validación pasa, actualiza stable con la imagen validada, dirige 100 % del tráfico a stable y escala canary a cero.
+5. **Rollback** (`rollback`): si falla el despliegue, la validación o la promoción, intenta dirigir el tráfico a stable al 100 %. También se puede lanzar manualmente.
+
+En **Settings → Environments**, crea `canary-approval` y configura **Required reviewers** para que GitHub pause la validación hasta que una persona apruebe.
 
 ### Cómo ejecutarlo
 
 1. Abre **Actions → Canary delivery to AKS → Run workflow**.
-2. Selecciona `deploy-canary` para iniciar el flujo secuencial completo.
-3. Tras desplegar el 5 %, el job `validate` quedará esperando la aprobación manual.
-4. Aprueba el job `validate` desde GitHub; recién entonces se ejecutarán las validaciones.
-5. Si las validaciones pasan, `promote` enviará el 100 % del tráfico a canary. Si falla el despliegue, la validación o la promoción, el job de rollback intentará restaurar stable al 100 %.
+2. Selecciona la acción `deploy`.
+3. En la primera ejecución, el campo `canary_image` se ignora y el tráfico queda 100 % en stable.
+4. En ejecuciones posteriores, indica la imagen de la nueva versión en `canary_image` (para este laboratorio, una imagen `argoproj/rollouts-demo:*`).
+5. Cuando canary esté al 5 %, el job `validate` quedará esperando aprobación. Aprueba para iniciar las pruebas; si pasan, el job `promote` pasa esa imagen a stable y deja el tráfico al 100 % en stable.
+6. Para ejecutar solo un rollback manual, selecciona la acción `rollback`.
 
-Para ejecutar solo un rollback manual, lanza el workflow con la acción `rollback`.
-
-El workflow no se ha ejecutado contra tu clúster desde este cambio; la primera ejecución real confirmará permisos, disponibilidad de recursos e IP pública.
+El workflow no se ha ejecutado contra tu clúster desde estos cambios; la primera ejecución real confirmará permisos, disponibilidad de recursos e IP pública.
 
 ## Observar el resultado
 
@@ -105,7 +113,7 @@ kubectl get traefikservice,ingressroute -n canary-demo
 kubectl get service traefik -n traefik
 ```
 
-Para ver explícitamente los pesos configurados en Traefik (por ejemplo, stable = 95 y canary = 5):
+Para ver explícitamente los pesos configurados en Traefik (primera instalación: stable = 100 y canary = 0; durante canary: stable = 95 y canary = 5):
 
 ```bash
 kubectl get traefikservice rollouts-demo-split \
@@ -132,7 +140,7 @@ El rollback manual está disponible en el selector de acciones de GitHub Actions
 
 ## Simular una versión defectuosa
 
-Cambia la imagen canary en `k8s/canary-deployment.yml` a una variante de prueba publicada por el proyecto, por ejemplo `argoproj/rollouts-demo:bad-yellow`, y vuelve a ejecutar `deploy`. Verifica el resultado en los logs y el comportamiento del rollback. Revisa las etiquetas disponibles en [Docker Hub](https://hub.docker.com/r/argoproj/rollouts-demo/tags).
+Al ejecutar el workflow con la acción `deploy`, indica una imagen distinta en `canary_image`, por ejemplo `argoproj/rollouts-demo:yellow`. Para practicar con otras variantes, revisa las etiquetas disponibles en [Docker Hub](https://hub.docker.com/r/argoproj/rollouts-demo/tags).
 
 ## Limpieza
 
