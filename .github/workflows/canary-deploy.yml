@@ -2,21 +2,36 @@ name: Canary delivery to AKS
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
     paths:
       - "k8s/**"
       - "scripts/**"
       - ".github/workflows/canary-deploy.yml"
+      - "README.md"
   workflow_dispatch:
     inputs:
-      canary_action:
-        description: "Action to perform on the canary track"
+      action:
+        description: "Acción de entrega"
         required: true
         type: choice
+        default: deploy
         options:
           - deploy
+          - set-traffic
+          - promote
           - rollback
+      canary_weight:
+        description: "Porcentaje de tráfico para canary (se usa con set-traffic)"
+        required: true
+        type: choice
+        default: "5"
+        options:
+          - "5"
+          - "10"
+          - "25"
+          - "50"
+          - "75"
+          - "100"
 
 permissions:
   contents: read
@@ -27,10 +42,12 @@ concurrency:
 
 jobs:
   deliver:
-    name: Validate and deliver canary
+    name: Deploy and control traffic
     runs-on: ubuntu-latest
     env:
       NAMESPACE: canary-demo
+      TRAEFIK_NAMESPACE: traefik
+      ACTION_NAME: ${{ github.event_name == 'workflow_dispatch' && inputs.action || 'deploy' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -57,6 +74,9 @@ jobs:
       - name: Set up kubectl
         uses: azure/setup-kubectl@v4
 
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+
       - name: Login to Azure
         uses: azure/login@v2
         with:
@@ -75,67 +95,88 @@ jobs:
           cluster-name: ${{ vars.AKS_CLUSTER_NAME }}
           admin: "true"
 
-      - name: Controlled rollback requested
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.canary_action == 'rollback' }}
+      - name: Install or upgrade Traefik
         run: |
-          kubectl scale deployment/rollouts-demo-canary --replicas=0 -n "$NAMESPACE"
-          kubectl wait --for=delete pod -l app=rollouts-demo,track=canary -n "$NAMESPACE" --timeout=90s || true
-          kubectl rollout status deployment/rollouts-demo-stable -n "$NAMESPACE" --timeout=120s
-          kubectl wait --for=condition=Available deployment/rollouts-demo-stable -n "$NAMESPACE" --timeout=60s
-          kubectl get deployments,pods,services -n "$NAMESPACE"
+          helm repo add traefik https://traefik.github.io/charts
+          helm repo update
+          helm upgrade --install traefik traefik/traefik \
+            --namespace "$TRAEFIK_NAMESPACE" \
+            --create-namespace \
+            --set service.type=LoadBalancer \
+            --wait --timeout 5m
 
-      - name: Apply namespace first
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy' }}
-        run: kubectl apply -f k8s/namespace.yml
-
-      - name: Apply stable and canary services
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy' }}
+      - name: Apply application resources
+        if: ${{ env.ACTION_NAME == 'deploy' }}
         run: |
+          kubectl apply -f k8s/namespace.yml
           kubectl apply -f k8s/service-stable.yml
           kubectl apply -f k8s/service-canary.yml
-          kubectl apply -f k8s/service-public.yml
-
-      - name: Apply stable workload only
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy' }}
-        run: kubectl apply -f k8s/stable-deployment.yml
-
-      - name: Wait for stable workload to be healthy
-        id: stable
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy' }}
-        run: |
+          kubectl apply -f k8s/stable-deployment.yml
           kubectl rollout status deployment/rollouts-demo-stable -n "$NAMESPACE" --timeout=180s
           kubectl wait --for=condition=Available deployment/rollouts-demo-stable -n "$NAMESPACE" --timeout=60s
-
-      - name: Activate and wait for canary workload
-        id: canary
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy' }}
-        run: |
           kubectl apply -f k8s/canary-deployment.yml
           kubectl scale deployment/rollouts-demo-canary --replicas=1 -n "$NAMESPACE"
           kubectl rollout status deployment/rollouts-demo-canary -n "$NAMESPACE" --timeout=180s
+          kubectl wait --for=condition=Available deployment/rollouts-demo-canary -n "$NAMESPACE" --timeout=60s
+          kubectl apply -f k8s/traefik-service.yml
+          kubectl apply -f k8s/ingress-route.yml
 
-      - name: Post-deployment validation
-        id: validation
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy' }}
+      - name: Set canary traffic weight
+        if: ${{ env.ACTION_NAME == 'set-traffic' }}
+        env:
+          CANARY_WEIGHT: ${{ inputs.canary_weight }}
         run: |
-          PUBLIC_IP="$(kubectl get service rollouts-demo -n "$NAMESPACE" -o jsonpath='{.status.loadBalancer.ingress[0].ip}')"
-          if [[ -n "$PUBLIC_IP" ]]; then
-            echo "Public endpoint: http://$PUBLIC_IP"
-            PUBLIC_URL="http://$PUBLIC_IP" bash scripts/validate-deployment.sh
-          else
-            echo "LoadBalancer IP is still pending; validating internal endpoints only."
-            bash scripts/validate-deployment.sh
-          fi
+          STABLE_WEIGHT=$((100 - CANARY_WEIGHT))
+          echo "Configuring stable=$STABLE_WEIGHT and canary=$CANARY_WEIGHT"
+          kubectl patch traefikservice rollouts-demo-split -n "$NAMESPACE" --type=merge \
+            -p "{\"spec\":{\"weighted\":{\"services\":[{\"name\":\"rollouts-demo-stable\",\"kind\":\"Service\",\"port\":80,\"weight\":$STABLE_WEIGHT},{\"name\":\"rollouts-demo-canary\",\"kind\":\"Service\",\"port\":80,\"weight\":$CANARY_WEIGHT}]}}}"
 
-      - name: Roll back canary automatically if canary rollout or validation fails
-        if: ${{ failure() && steps.stable.outcome == 'success' && (steps.canary.outcome == 'failure' || steps.validation.outcome == 'failure') && (github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy') }}
+      - name: Promote canary to 100 percent
+        if: ${{ env.ACTION_NAME == 'promote' }}
         run: |
-          kubectl scale deployment/rollouts-demo-canary --replicas=0 -n "$NAMESPACE" || true
-          kubectl wait --for=delete pod -l app=rollouts-demo,track=canary -n "$NAMESPACE" --timeout=90s || true
+          kubectl patch traefikservice rollouts-demo-split -n "$NAMESPACE" --type=merge \
+            -p '{"spec":{"weighted":{"services":[{"name":"rollouts-demo-stable","kind":"Service","port":80,"weight":0},{"name":"rollouts-demo-canary","kind":"Service","port":80,"weight":100}]}}}'
+
+      - name: Roll back traffic to stable
+        if: ${{ env.ACTION_NAME == 'rollback' }}
+        run: |
+          kubectl patch traefikservice rollouts-demo-split -n "$NAMESPACE" --type=merge \
+            -p '{"spec":{"weighted":{"services":[{"name":"rollouts-demo-stable","kind":"Service","port":80,"weight":100},{"name":"rollouts-demo-canary","kind":"Service","port":80,"weight":0}]}}}'
+          kubectl scale deployment/rollouts-demo-canary --replicas=0 -n "$NAMESPACE"
           kubectl rollout status deployment/rollouts-demo-stable -n "$NAMESPACE" --timeout=120s
           kubectl wait --for=condition=Available deployment/rollouts-demo-stable -n "$NAMESPACE" --timeout=60s
+
+      - name: Post-deployment validation
+        if: ${{ env.ACTION_NAME == 'deploy' || env.ACTION_NAME == 'set-traffic' || env.ACTION_NAME == 'promote' }}
+        id: validation
+        run: |
+          bash scripts/validate-deployment.sh
+          PUBLIC_IP="$(kubectl get service traefik -n "$TRAEFIK_NAMESPACE" -o jsonpath='{.status.loadBalancer.ingress[0].ip}')"
+          if [[ -n "$PUBLIC_IP" ]]; then
+            echo "Public URL: http://$PUBLIC_IP"
+            for attempt in $(seq 1 12); do
+              if curl --fail --silent --show-error --max-time 5 "http://$PUBLIC_IP/" >/dev/null; then
+                echo "Public endpoint responds successfully."
+                exit 0
+              fi
+              sleep 5
+            done
+            echo "Public endpoint did not respond successfully." >&2
+            exit 1
+          else
+            echo "Traefik LoadBalancer IP is pending; internal checks passed."
+          fi
+
+      - name: Automatic traffic rollback if validation fails
+        if: ${{ failure() && steps.validation.outcome == 'failure' && (env.ACTION_NAME == 'deploy' || env.ACTION_NAME == 'set-traffic' || env.ACTION_NAME == 'promote') }}
+        run: |
+          kubectl patch traefikservice rollouts-demo-split -n "$NAMESPACE" --type=merge \
+            -p '{"spec":{"weighted":{"services":[{"name":"rollouts-demo-stable","kind":"Service","port":80,"weight":100},{"name":"rollouts-demo-canary","kind":"Service","port":80,"weight":0}]}}}' || true
+          kubectl scale deployment/rollouts-demo-canary --replicas=0 -n "$NAMESPACE" || true
 
       - name: Show final status
         if: always()
         run: |
           kubectl get deployment,pods,services -n "$NAMESPACE" || true
+          kubectl get traefikservice,ingressroute -n "$NAMESPACE" || true
+          kubectl get service traefik -n "$TRAEFIK_NAMESPACE" || true
