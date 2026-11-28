@@ -7,7 +7,7 @@ metadata:
     app: podinfo
     track: canary
 spec:
-  replicas: 1
+  replicas: 0
   revisionHistoryLimit: 5
   strategy:
     type: RollingUpdate
