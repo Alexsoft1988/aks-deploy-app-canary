@@ -151,12 +151,7 @@ jobs:
 
       - name: Roll back traffic to stable
         if: ${{ env.ACTION_NAME == 'rollback' }}
-        run: |
-          kubectl patch traefikservice rollouts-demo-split -n "$NAMESPACE" --type=merge \
-            -p '{"spec":{"weighted":{"services":[{"name":"rollouts-demo-stable","kind":"Service","port":80,"weight":100},{"name":"rollouts-demo-canary","kind":"Service","port":80,"weight":0}]}}}'
-          kubectl scale deployment/rollouts-demo-canary --replicas=0 -n "$NAMESPACE"
-          kubectl rollout status deployment/rollouts-demo-stable -n "$NAMESPACE" --timeout=120s
-          kubectl wait --for=condition=Available deployment/rollouts-demo-stable -n "$NAMESPACE" --timeout=60s
+        run: bash scripts/rollback-canary.sh
 
       - name: Post-deployment validation
         if: ${{ env.ACTION_NAME == 'deploy' || env.ACTION_NAME == 'set-traffic' || env.ACTION_NAME == 'promote' }}
@@ -181,10 +176,7 @@ jobs:
 
       - name: Automatic traffic rollback if validation fails
         if: ${{ failure() && steps.validation.outcome == 'failure' && (env.ACTION_NAME == 'deploy' || env.ACTION_NAME == 'set-traffic' || env.ACTION_NAME == 'promote') }}
-        run: |
-          kubectl patch traefikservice rollouts-demo-split -n "$NAMESPACE" --type=merge \
-            -p '{"spec":{"weighted":{"services":[{"name":"rollouts-demo-stable","kind":"Service","port":80,"weight":100},{"name":"rollouts-demo-canary","kind":"Service","port":80,"weight":0}]}}}' || true
-          kubectl scale deployment/rollouts-demo-canary --replicas=0 -n "$NAMESPACE" || true
+        run: bash scripts/rollback-canary.sh || true
 
       - name: Show final status
         if: always()
