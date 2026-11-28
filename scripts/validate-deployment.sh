@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-NAMESPACE="${NAMESPACE:-canary-demo}"
+NAMESPACE="${NAMESPACE:-canary-demo-agc}"
 
 check_service() {
   local service="$1"
