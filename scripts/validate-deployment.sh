@@ -16,8 +16,8 @@ check_service() {
 
   local attempt
   for attempt in $(seq 1 20); do
-    if curl --fail --silent --show-error --max-time 3 "http://127.0.0.1:${local_port}/readyz" >/dev/null; then
-      echo "Service $service passed /readyz."
+    if curl --fail --silent --show-error --max-time 3 "http://127.0.0.1:${local_port}/" >/dev/null; then
+      echo "Service $service returned HTTP 2xx on /."
       kill "$pf_pid" 2>/dev/null || true
       wait "$pf_pid" 2>/dev/null || true
       trap - RETURN
@@ -26,7 +26,7 @@ check_service() {
     sleep 1
   done
 
-  echo "Service $service did not pass /readyz. port-forward output:" >&2
+  echo "Service $service did not pass /. port-forward output:" >&2
   cat "$log_file" >&2 || true
   kill "$pf_pid" 2>/dev/null || true
   wait "$pf_pid" 2>/dev/null || true
@@ -35,19 +35,19 @@ check_service() {
 }
 
 echo "Checking stable deployment rollout..."
-kubectl rollout status deployment/podinfo-stable -n "$NAMESPACE" --timeout=120s
-kubectl wait --for=condition=Available deployment/podinfo-stable -n "$NAMESPACE" --timeout=60s
+kubectl rollout status deployment/rollouts-demo-stable -n "$NAMESPACE" --timeout=120s
+kubectl wait --for=condition=Available deployment/rollouts-demo-stable -n "$NAMESPACE" --timeout=60s
 
 echo "Checking canary deployment rollout..."
-kubectl rollout status deployment/podinfo-canary -n "$NAMESPACE" --timeout=120s
-kubectl wait --for=condition=Available deployment/podinfo-canary -n "$NAMESPACE" --timeout=60s
+kubectl rollout status deployment/rollouts-demo-canary -n "$NAMESPACE" --timeout=120s
+kubectl wait --for=condition=Available deployment/rollouts-demo-canary -n "$NAMESPACE" --timeout=60s
 
-check_service podinfo-stable 18080
-check_service podinfo-canary 18081
+check_service rollouts-demo-stable 18080
+check_service rollouts-demo-canary 18081
 
 if [[ -n "$PUBLIC_URL" ]]; then
   echo "Checking public stable endpoint: $PUBLIC_URL"
-  curl --fail --silent --show-error --retry 8 --retry-delay 5 --retry-connrefused --max-time 10 "$PUBLIC_URL/readyz" >/dev/null
+  curl --fail --silent --show-error --retry 8 --retry-delay 5 --retry-connrefused --max-time 10 "$PUBLIC_URL/" >/dev/null
 fi
 
 echo "All post-deployment validations passed."
