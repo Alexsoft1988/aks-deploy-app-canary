@@ -78,10 +78,10 @@ jobs:
       - name: Controlled rollback requested
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.canary_action == 'rollback' }}
         run: |
-          kubectl scale deployment/podinfo-canary --replicas=0 -n "$NAMESPACE"
-          kubectl wait --for=delete pod -l app=podinfo,track=canary -n "$NAMESPACE" --timeout=90s || true
-          kubectl rollout status deployment/podinfo-stable -n "$NAMESPACE" --timeout=120s
-          kubectl wait --for=condition=Available deployment/podinfo-stable -n "$NAMESPACE" --timeout=60s
+          kubectl scale deployment/rollouts-demo-canary --replicas=0 -n "$NAMESPACE"
+          kubectl wait --for=delete pod -l app=rollouts-demo,track=canary -n "$NAMESPACE" --timeout=90s || true
+          kubectl rollout status deployment/rollouts-demo-stable -n "$NAMESPACE" --timeout=120s
+          kubectl wait --for=condition=Available deployment/rollouts-demo-stable -n "$NAMESPACE" --timeout=60s
           kubectl get deployments,pods,services -n "$NAMESPACE"
 
       - name: Apply namespace first
@@ -103,22 +103,22 @@ jobs:
         id: stable
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy' }}
         run: |
-          kubectl rollout status deployment/podinfo-stable -n "$NAMESPACE" --timeout=180s
-          kubectl wait --for=condition=Available deployment/podinfo-stable -n "$NAMESPACE" --timeout=60s
+          kubectl rollout status deployment/rollouts-demo-stable -n "$NAMESPACE" --timeout=180s
+          kubectl wait --for=condition=Available deployment/rollouts-demo-stable -n "$NAMESPACE" --timeout=60s
 
       - name: Activate and wait for canary workload
         id: canary
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy' }}
         run: |
           kubectl apply -f k8s/canary-deployment.yml
-          kubectl scale deployment/podinfo-canary --replicas=1 -n "$NAMESPACE"
-          kubectl rollout status deployment/podinfo-canary -n "$NAMESPACE" --timeout=180s
+          kubectl scale deployment/rollouts-demo-canary --replicas=1 -n "$NAMESPACE"
+          kubectl rollout status deployment/rollouts-demo-canary -n "$NAMESPACE" --timeout=180s
 
       - name: Post-deployment validation
         id: validation
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy' }}
         run: |
-          PUBLIC_IP="$(kubectl get service podinfo -n "$NAMESPACE" -o jsonpath='{.status.loadBalancer.ingress[0].ip}')"
+          PUBLIC_IP="$(kubectl get service rollouts-demo -n "$NAMESPACE" -o jsonpath='{.status.loadBalancer.ingress[0].ip}')"
           if [[ -n "$PUBLIC_IP" ]]; then
             echo "Public endpoint: http://$PUBLIC_IP"
             PUBLIC_URL="http://$PUBLIC_IP" bash scripts/validate-deployment.sh
@@ -130,10 +130,10 @@ jobs:
       - name: Roll back canary automatically if canary rollout or validation fails
         if: ${{ failure() && steps.stable.outcome == 'success' && (steps.canary.outcome == 'failure' || steps.validation.outcome == 'failure') && (github.event_name != 'workflow_dispatch' || inputs.canary_action == 'deploy') }}
         run: |
-          kubectl scale deployment/podinfo-canary --replicas=0 -n "$NAMESPACE" || true
-          kubectl wait --for=delete pod -l app=podinfo,track=canary -n "$NAMESPACE" --timeout=90s || true
-          kubectl rollout status deployment/podinfo-stable -n "$NAMESPACE" --timeout=120s
-          kubectl wait --for=condition=Available deployment/podinfo-stable -n "$NAMESPACE" --timeout=60s
+          kubectl scale deployment/rollouts-demo-canary --replicas=0 -n "$NAMESPACE" || true
+          kubectl wait --for=delete pod -l app=rollouts-demo,track=canary -n "$NAMESPACE" --timeout=90s || true
+          kubectl rollout status deployment/rollouts-demo-stable -n "$NAMESPACE" --timeout=120s
+          kubectl wait --for=condition=Available deployment/rollouts-demo-stable -n "$NAMESPACE" --timeout=60s
 
       - name: Show final status
         if: always()
