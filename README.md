@@ -1,65 +1,48 @@
-# AKS Canary Delivery Lab — Argo Rollouts Demo App
+# AKS Canary Delivery Lab — GitHub Actions + Traefik
 
-Laboratorio de la sesión 07 para practicar entrega progresiva con estrategia **canary**, validaciones post-despliegue y rollback controlado en un clúster AKS existente.
+Laboratorio para practicar despliegues canary en un clúster AKS existente. **GitHub Actions controla los porcentajes de tráfico** y Traefik enruta las solicitudes HTTP entre stable y canary.
 
-No se construyen imágenes ni se requiere un Container Registry propio. El laboratorio reutiliza imágenes públicas de Argo Rollouts Demo App.
+No se construyen imágenes ni se necesita un Container Registry propio. El laboratorio utiliza imágenes públicas de Argo Rollouts Demo App.
 
 ## Qué vas a practicar
 
-- Mantener una versión estable y desplegar una versión canary en paralelo.
-- Ejecutar validaciones de disponibilidad y de endpoints después del despliegue.
-- Hacer rollback de forma controlada apagando solamente la carga canary.
-- Automatizar despliegue y recuperación con GitHub Actions.
-- Observar los efectos operativos de una versión progresiva.
-
-> **Alcance del ejercicio:** este laboratorio usa dos Deployments y Services separados para comparar stable y canary. El Service público selecciona solamente stable, mientras canary se valida internamente. Para dirigir un porcentaje concreto de tráfico público a canary se necesitaría un ingress/service mesh o un controlador de traffic splitting.
+- Desplegar una versión stable y una versión canary.
+- Repartir tráfico HTTP entre ambas usando pesos de Traefik.
+- Cambiar el porcentaje desde `workflow_dispatch` en GitHub Actions.
+- Promover canary al 100 % o ejecutar rollback inmediato a stable.
+- Volver a stable automáticamente si fallan las validaciones del pipeline.
 
 ## Arquitectura
 
-- Namespace: `canary-demo`
-- Stable: `argoproj/rollouts-demo:blue`, 1 réplica para ajustarse a la capacidad disponible del node pool.
-- Canary: `argoproj/rollouts-demo:yellow`, inicia con 0 réplicas y el pipeline la activa a 1 cuando stable ya está disponible.
-- Services internos: `rollouts-demo-stable` y `rollouts-demo-canary` (ClusterIP).
-- Service público: `rollouts-demo` (LoadBalancer), selecciona solamente `track: stable`.
-- Pipeline: GitHub Actions, al hacer push a `main` cuando cambian `k8s/**`, `scripts/**` o el workflow. También admite ejecución manual para desplegar o hacer rollback.
+- Namespace de la aplicación: `canary-demo`.
+- Namespace del proxy: `traefik`.
+- Stable: `argoproj/rollouts-demo:blue`.
+- Canary: `argoproj/rollouts-demo:yellow`.
+- Traefik se instala mediante el Helm chart oficial y se expone con un Service `LoadBalancer` de Kubernetes.
+- Un `TraefikService` ponderado distribuye solicitudes entre `rollouts-demo-stable` y `rollouts-demo-canary`.
+- Un `IngressRoute` publica la aplicación a través del entrypoint HTTP `web`.
 
-Las variantes públicas disponibles incluyen colores (`blue`, `yellow`, etc.) y variantes de prueba con errores (`bad-*`) o latencia alta (`slow-*`). Para simular una versión defectuosa, cambia la imagen canary a `argoproj/rollouts-demo:bad-yellow` y vuelve a ejecutar el workflow. Se pueden revisar en [Docker Hub — Argo Rollouts Demo tags](https://hub.docker.com/r/argoproj/rollouts-demo/tags).
-
-## Estructura del repositorio
-
-```text
-.github/workflows/canary-deploy.yml
-k8s/namespace.yml
-k8s/stable-deployment.yml
-k8s/canary-deployment.yml
-k8s/service-stable.yml
-k8s/service-canary.yml
-k8s/service-public.yml
-scripts/validate-deployment.sh
-scripts/rollback-canary.sh
-README.md
-```
+Traefik admite Weighted Round Robin entre Services de Kubernetes; los pesos representan la distribución configurada y la proporción observada puede variar en muestras pequeñas. Referencia: [documentación oficial de TraefikService](https://doc.traefik.io/traefik/reference/routing-configuration/kubernetes/crd/http/traefikservice/).
 
 ## Requisitos previos
 
-1. Un clúster AKS existente en ejecución.
-2. El repositorio conectado a GitHub Actions.
-3. Permiso del Service Principal para iniciar sesión en Azure, leer las credenciales administrativas del clúster y operar sobre los recursos Kubernetes. El workflow usa `admin: "true"`; las cuentas locales de AKS deben estar habilitadas. Si el entorno las tiene deshabilitadas, adapta la autenticación a Microsoft Entra ID y `kubelogin` según la política de seguridad, en lugar de habilitarlas sin revisión.
-4. Capacidad disponible en el node pool para programar las réplicas stable y canary. La aplicación escucha en el puerto 8080. Los recursos declarados por pod son CPU request 50m y memoria request 64Mi. Se ejecuta una réplica stable y una canary a la vez; la validación usa `kubectl port-forward` desde el runner para no crear pods auxiliares en el clúster.
+1. Un clúster AKS existente y con capacidad para ejecutar dos pods de la aplicación y Traefik.
+2. GitHub Actions habilitado en este repositorio.
+3. Un Service Principal con permisos suficientes para iniciar sesión, obtener contexto AKS y desplegar recursos Kubernetes.
+4. Las cuentas locales de AKS deben estar habilitadas para el modo de autenticación configurado en este workflow (`admin: "true"`). Si no lo están, configura autenticación Microsoft Entra ID/`kubelogin` según la política de tu organización; no habilites cuentas locales sin aprobación.
+5. Permisos en Azure para crear el recurso de IP pública asociado al Service `LoadBalancer`, si AKS todavía no tiene uno disponible.
 
-## 1. Configurar GitHub Actions
-
-El workflow usa Service Principal con secreto, no OIDC. Configura el mismo secreto y las variables que ya usaste en el laboratorio anterior.
+## Configuración de GitHub
 
 ### Secret
 
-En **Settings → Secrets and variables → Actions → Secrets**, crea o reutiliza:
+En **Settings → Secrets and variables → Actions → Secrets**, configura:
 
 | Nombre | Contenido |
 |---|---|
-| `AZURE_CREDENTIALS` | JSON devuelto por Azure CLI, con los campos originales |
+| `AZURE_CREDENTIALS` | JSON del Service Principal con los campos `appId`, `displayName`, `password` y `tenant` |
 
-El JSON debe conservar los nombres `appId`, `displayName`, `password` y `tenant`:
+Ejemplo de estructura (usa tus valores reales en el secreto, no en el repo):
 
 ```json
 {
@@ -70,91 +53,85 @@ El JSON debe conservar los nombres `appId`, `displayName`, `password` y `tenant`
 }
 ```
 
-No guardes el secreto real en el repositorio ni lo compartas en logs.
-
 ### Variables
 
-En **Settings → Secrets and variables → Actions → Variables**, crea estas variables de repositorio:
+En **Settings → Secrets and variables → Actions → Variables**, configura:
 
-| Variable | Valor |
+| Variable | Contenido |
 |---|---|
-| `AZURE_SUBSCRIPTION_ID` | ID de la suscripción de Azure que contiene AKS |
-| `AZURE_RESOURCE_GROUP` | Resource Group de AKS; en el laboratorio anterior se usó `aksrg` |
-| `AKS_CLUSTER_NAME` | Nombre del clúster; en el laboratorio anterior se usó `aks-cluster` |
+| `AZURE_SUBSCRIPTION_ID` | ID de la suscripción que contiene AKS |
+| `AZURE_RESOURCE_GROUP` | Resource Group del clúster |
+| `AKS_CLUSTER_NAME` | Nombre del clúster |
 
-Para obtener la suscripción activa con Azure CLI:
+El workflow usa un Service Principal con secreto y no OIDC, para mantener el ejercicio sencillo.
 
-```bash
-az account show --query id -o tsv
-```
-
-## 2. Desplegar stable y canary
-
-El workflow se ejecuta con un push que cambie los manifiestos o scripts. También puedes lanzarlo manualmente:
+## Desplegar la aplicación
 
 1. Abre **Actions → Canary delivery to AKS**.
 2. Pulsa **Run workflow**.
-3. Elige `deploy`.
-4. Ejecuta el workflow.
+3. Selecciona `deploy`.
+4. Ejecuta el workflow y espera a que terminen las validaciones.
 
-El pipeline valida sintaxis YAML, inicia sesión en Azure, conecta con AKS, aplica primero el namespace, despliega ambos tracks, espera sus rollouts y ejecuta las validaciones.
+El primer despliegue instala o actualiza Traefik, crea los Services de la aplicación, despliega stable y canary, configura inicialmente los pesos **95 % stable / 5 % canary** y valida ambos backends.
 
-## 3. Validación post-despliegue
+El workflow no se ha ejecutado contra tu clúster desde este cambio; la primera ejecución real confirmará permisos, disponibilidad de recursos e IP pública.
 
-El script `scripts/validate-deployment.sh` comprueba:
+## Controlar el tráfico desde GitHub Actions
 
-- Que los Deployments stable y canary terminen el rollout.
-- Que ambos Deployments estén disponibles.
-- Que los endpoints internos `/` de ambos Services respondan correctamente mediante `kubectl port-forward` desde el runner, sin crear pods auxiliares.
-- Que el endpoint público responda, si el LoadBalancer ya tiene IP asignada.
+Abre **Actions → Canary delivery to AKS → Run workflow**.
 
-Puedes revisar los recursos:
+| Acción | Efecto |
+|---|---|
+| `deploy` | Despliega ambas versiones y configura 95/5 |
+| `set-traffic` con `5` | 95 % stable / 5 % canary |
+| `set-traffic` con `10` | 90 % stable / 10 % canary |
+| `set-traffic` con `25` | 75 % stable / 25 % canary |
+| `set-traffic` con `50` | 50 % stable / 50 % canary |
+| `set-traffic` con `75` | 25 % stable / 75 % canary |
+| `set-traffic` con `100` | 0 % stable / 100 % canary |
+| `promote` | Promueve canary al 100 % |
+| `rollback` | Envía 100 % a stable y escala canary a cero |
+
+La acción `set-traffic` vuelve a activar canary si estaba escalado a cero y espera a que esté disponible antes de modificar el reparto. Usa `promote` cuando ya hayas validado la versión y quieras enviar todo el tráfico a canary.
+
+## Observar el resultado
+
+Obtén la IP pública de Traefik:
+
+```bash
+kubectl get service traefik -n traefik
+```
+
+Abre `http://<EXTERNAL-IP>/` y envía varias solicitudes para observar las versiones. La IP puede tardar unos minutos en asignarse.
+
+Para revisar la configuración:
 
 ```bash
 kubectl get deployments,pods,services -n canary-demo
-kubectl rollout status deployment/rollouts-demo-stable -n canary-demo
-kubectl rollout status deployment/rollouts-demo-canary -n canary-demo
-kubectl get service rollouts-demo -n canary-demo --watch
+kubectl get traefikservice,ingressroute -n canary-demo
+kubectl get service traefik -n traefik
 ```
 
-Cuando `EXTERNAL-IP` esté disponible, abre `http://<EXTERNAL-IP>`. Ese endpoint público sirve la versión stable; la versión canary se comprueba mediante su Service interno.
+Para consultar o modificar el reparto manualmente, usa preferentemente GitHub Actions. Así queda el cambio registrado en la ejecución del workflow.
 
-Si una validación post-despliegue falla, el pipeline ejecuta automáticamente el rollback del track canary y deja fallida la ejecución para que el error no pase inadvertido. Si falla el pull de la imagen o el rollout antes de llegar a la validación identificada, revisa los logs y realiza el rollback manual desde el workflow.
+## Rollback automático
 
-## 4. Rollback controlado
+Si la validación de los backends o del endpoint público falla después de un cambio de tráfico, el workflow intenta volver a stable al 100 % y escala canary a cero. La ejecución queda fallida para que el problema no pase inadvertido.
 
-Para practicarlo manualmente:
+El rollback manual está disponible en el selector de acciones de GitHub Actions.
 
-1. Abre **Actions → Canary delivery to AKS → Run workflow**.
-2. Selecciona `rollback`.
-3. Ejecuta el workflow.
-4. Comprueba que `rollouts-demo-canary` queda con 0 réplicas y `rollouts-demo-stable` sigue disponible.
+## Simular una versión defectuosa
 
-Comandos para revisar el resultado:
-
-```bash
-kubectl get deployments,pods,services -n canary-demo
-kubectl get deployment rollouts-demo-stable -n canary-demo
-kubectl get deployment rollouts-demo-canary -n canary-demo
-```
-
-El rollback solo escala a cero el Deployment canary; no modifica el Deployment stable ni elimina el namespace. Para volver a desplegar canary, ejecuta el workflow con la opción `deploy`.
-
-## 5. Ejercicio guiado sugerido
-
-1. Despliega ambas versiones y comprueba los recursos.
-2. Obtén la IP del LoadBalancer y realiza varias peticiones.
-3. Revisa por separado los endpoints stable y canary desde dentro del clúster.
-4. Ejecuta el rollback y confirma que stable continúa disponible.
-5. Vuelve a desplegar canary con la opción `deploy`.
-6. Como reto, cambia el tag canary por otro tag publicado y repite la validación.
+Cambia la imagen canary en `k8s/canary-deployment.yml` a una variante de prueba publicada por el proyecto, por ejemplo `argoproj/rollouts-demo:bad-yellow`, y vuelve a ejecutar `deploy`. Verifica el resultado en los logs y el comportamiento del rollback. Revisa las etiquetas disponibles en [Docker Hub](https://hub.docker.com/r/argoproj/rollouts-demo/tags).
 
 ## Limpieza
 
-Cuando termines, elimina los recursos de este laboratorio:
+Elimina los recursos del laboratorio cuando termines:
 
 ```bash
 kubectl delete namespace canary-demo
+helm uninstall traefik -n traefik
+kubectl delete namespace traefik
 ```
 
-Esto elimina deployments, pods y Services del laboratorio, incluido el LoadBalancer asociado. No elimina el clúster AKS. Azure puede tardar algunos minutos en retirar los recursos de red facturables.
+Esto elimina el proxy y sus recursos asociados. Azure puede tardar unos minutos en liberar la IP pública. No elimina el clúster AKS.
