@@ -12,7 +12,7 @@ No se construyen imágenes ni se requiere un Container Registry propio. El labor
 - Automatizar despliegue y recuperación con GitHub Actions.
 - Observar los efectos operativos de una versión progresiva.
 
-> **Alcance del ejercicio:** este laboratorio usa dos Deployments y Services separados para que puedas comparar stable y canary. El Service público selecciona ambas variantes, por lo que distribuye tráfico entre endpoints disponibles sin garantizar un porcentaje concreto para canary. Para dirigir, por ejemplo, 5% o 10% del tráfico a canary se necesitaría un ingress/service mesh o un controlador de traffic splitting. Este ejercicio demuestra la convivencia de versiones y el rollback, no un porcentaje de tráfico ponderado.
+> **Alcance del ejercicio:** este laboratorio usa dos Deployments y Services separados para comparar stable y canary. El Service público selecciona solamente stable, mientras canary se valida internamente. Para dirigir un porcentaje concreto de tráfico público a canary se necesitaría un ingress/service mesh o un controlador de traffic splitting.
 
 ## Arquitectura
 
