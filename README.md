@@ -72,6 +72,17 @@ Todos los recursos de Kubernetes de la aplicación están consolidados en un ún
 
 Mantenemos dos Deployments porque stable y canary deben coexistir para poder probar dos versiones al mismo tiempo; no hace falta mantener un YAML por recurso.
 
+### Configurar la aprobación manual de GitHub
+
+El workflow usa el GitHub Environment `canary-approval` en el job `validate`. Para que GitHub pause el job y muestre el botón de aprobación, configura el environment en el repositorio:
+
+1. Ve a **Settings → Environments**.
+2. Selecciona o crea **`canary-approval`**.
+3. Activa **Required reviewers** y añade tu usuario (o los revisores que correspondan).
+4. Guarda los cambios.
+
+Cuando una actualización despliegue canary al 5 %, el job de aprobación quedará en espera. Al aprobarlo desde la página de la ejecución, se ejecutarán las validaciones; si pasan, continuará la promoción. La primera instalación al 100 % stable omite ese job porque no hay canary que aprobar.
+
 ## Pipeline secuencial
 
 El workflow se ejecuta manualmente desde **Actions → Canary delivery to AKS → Run workflow**. Detecta si ya existe el Deployment stable:
