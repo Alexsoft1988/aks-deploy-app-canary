@@ -31,6 +31,7 @@ Traefik admite Weighted Round Robin entre Services de Kubernetes; los pesos repr
 3. Un Service Principal con permisos suficientes para iniciar sesión, obtener contexto AKS y desplegar recursos Kubernetes.
 4. Las cuentas locales de AKS deben estar habilitadas para el modo de autenticación configurado en este workflow (`admin: "true"`). Si no lo están, configura autenticación Microsoft Entra ID/`kubelogin` según la política de tu organización; no habilites cuentas locales sin aprobación.
 5. Permisos en Azure para crear el recurso de IP pública asociado al Service `LoadBalancer`, si AKS todavía no tiene uno disponible.
+6. Para exigir aprobación antes de promover, crea el environment `canary-approval` en **Settings → Environments** y configura **Required reviewers**. Sin esa protección, GitHub no pausará el job para pedir aprobación.
 
 ## Configuración de GitHub
 
@@ -65,34 +66,26 @@ En **Settings → Secrets and variables → Actions → Variables**, configura:
 
 El workflow usa un Service Principal con secreto y no OIDC, para mantener el ejercicio sencillo.
 
-## Desplegar la aplicación
+## Pipeline secuencial
 
-1. Abre **Actions → Canary delivery to AKS**.
-2. Pulsa **Run workflow**.
-3. Selecciona `deploy`.
-4. Ejecuta el workflow y espera a que terminen las validaciones.
+El workflow está dividido en jobs separados y conectados mediante `needs`:
 
-El primer despliegue instala o actualiza Traefik, crea los Services de la aplicación, despliega stable y canary, configura inicialmente los pesos **95 % stable / 5 % canary** y valida ambos backends.
+1. **Deploy canary al 5 %** (`deploy-canary`): instala/actualiza Traefik, despliega stable y canary y configura 95 % / 5 %.
+2. **Validate canary** (`validate`): solo empieza si el job anterior termina correctamente. Valida ambos Services y el endpoint público de Traefik.
+3. **Approval and promote** (`promote`): solo empieza si las validaciones pasan. Usa el environment protegido `canary-approval`; una persona revisora debe aprobar el job antes de que el tráfico pase a 100 % canary.
+4. **Rollback** (`rollback`): se ejecuta si falla el despliegue, la validación o la aprobación/promoción, e intenta devolver el 100 % del tráfico a stable. También puedes lanzarlo manualmente.
+
+### Cómo ejecutarlo
+
+1. Abre **Actions → Canary delivery to AKS → Run workflow**.
+2. Selecciona `deploy-canary` para iniciar el flujo secuencial completo.
+3. Tras desplegar el 5 %, revisa los resultados de validación.
+4. En el job `promote`, aprueba o rechaza la ejecución desde GitHub. La aprobación requiere que `canary-approval` tenga revisores configurados en Settings → Environments.
+5. Si el despliegue/validación falla o la promoción es rechazada, el job de rollback intentará restaurar stable al 100 %.
+
+Para ejecutar solo un rollback manual, lanza el workflow con la acción `rollback`.
 
 El workflow no se ha ejecutado contra tu clúster desde este cambio; la primera ejecución real confirmará permisos, disponibilidad de recursos e IP pública.
-
-## Controlar el tráfico desde GitHub Actions
-
-Abre **Actions → Canary delivery to AKS → Run workflow**.
-
-| Acción | Efecto |
-|---|---|
-| `deploy` | Despliega ambas versiones y configura 95/5 |
-| `set-traffic` con `5` | 95 % stable / 5 % canary |
-| `set-traffic` con `10` | 90 % stable / 10 % canary |
-| `set-traffic` con `25` | 75 % stable / 25 % canary |
-| `set-traffic` con `50` | 50 % stable / 50 % canary |
-| `set-traffic` con `75` | 25 % stable / 75 % canary |
-| `set-traffic` con `100` | 0 % stable / 100 % canary |
-| `promote` | Promueve canary al 100 % |
-| `rollback` | Envía 100 % a stable y escala canary a cero |
-
-La acción `set-traffic` vuelve a activar canary si estaba escalado a cero y espera a que esté disponible antes de modificar el reparto. Usa `promote` cuando ya hayas validado la versión y quieras enviar todo el tráfico a canary.
 
 ## Observar el resultado
 
